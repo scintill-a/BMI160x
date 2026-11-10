@@ -15,13 +15,13 @@ void setup() {
     }
 
     // Select fusion algorithm:
-    // 1. Madgwick filter (default): quaternion filter using accel and gyro
-    imu.setFusionAlgorithm(FusionMode::MADGWICK);
-    imu.setMadgwickBeta(0.1f);
+    // 1. Complementary filter (default): lightweight tilt & orientation estimation
+    imu.setFusionAlgorithm(FusionMode::COMPLEMENTARY);
+    imu.setFilterWeight(0.98f);
 
-    // 2. Or the Complementary filter for tilt estimation:
-    // imu.setFusionAlgorithm(FusionMode::COMPLEMENTARY);
-    // imu.setFilterWeight(0.98f);
+    // 2. Or the Madgwick filter for quaternion-based AHRS:
+    // imu.setFusionAlgorithm(FusionMode::MADGWICK);
+    // imu.setMadgwickBeta(0.1f);
 
     Serial.println("Calibrating (keep sensor still)...");
     imu.calibrate();

@@ -2,19 +2,18 @@
 
 An ESP32 Arduino/PlatformIO library for the Bosch BMI160 6-axis accelerometer and gyroscope.
 
-It handles I2C communication, sensor configuration, basic bus recovery, stationary calibration, and orientation estimation (Madgwick AHRS or Complementary filter).
+It handles I2C communication, sensor configuration, basic bus recovery, stationary calibration, and orientation estimation (Complementary filter or Madgwick AHRS).
 
 ---
 
 ## What It Includes
 
-- **Sensor readings:** Linear acceleration (`ax, ay, az`), angular rate (`gx, gy, gz`), and die temperature.
-- **Orientation estimation:** Madgwick AHRS (pitch, roll, yaw, and quaternions) and Complementary filter.
-- **Drift mitigation:** Stationary deadband (ZUPT) to reduce yaw drift when motionless, and acceleration gating during sudden movement.
-- **Bus recovery:** 9-clock recovery pulse on startup if the I2C bus is stuck low.
-- **Address check:** Probes both `0x68` and `0x69`.
-- **Coordinate adjustments:** Axis remapping (`setAxisRemap`), sign inversion (`invertPitch/Roll/Yaw`), and zero taring (`tare()`).
-- **Thread safety:** FreeRTOS recursive mutex around I2C transactions.
+- **6-Axis Motion & Temp:** 3-axis acceleration (`ax, ay, az`), 3-axis angular velocity (`gx, gy, gz`), and die temperature.
+- **Orientation Estimation:** Pitch, roll, yaw, and quaternions using a lightweight Complementary filter by default (with Madgwick AHRS available).
+- **Drift & Motion Rejection:** Stationary deadband (ZUPT) to prevent yaw drift when still, plus dynamic acceleration rejection during shock.
+- **Bus Recovery & Discovery:** Auto-detects `0x68` and `0x69`, with 9-clock recovery if the I2C bus hangs.
+- **Coordinate Transformations:** Axis remapping (`setAxisRemap`), sign inversion (`invertPitch/Roll/Yaw`), and 1-call zero reference (`tare()`).
+- **Thread Safety:** FreeRTOS recursive mutex protecting concurrent I2C transactions.
 
 ---
 
@@ -95,19 +94,19 @@ void loop() {
 
 ## Orientation Filters
 
-### 1. Madgwick AHRS (Default)
-Combines accelerometer and gyroscope data to produce quaternions and Euler angles:
+### 1. Complementary Filter (Default)
+A lightweight filter combining integrated gyro rates with gravity tilt (ideal for low-overhead orientation estimation):
 ```cpp
-imu.setFusionAlgorithm(FusionMode::MADGWICK); // Default
-imu.setMadgwickBeta(0.1f);                    // Filter gain (default: 0.1f)
+imu.setFusionAlgorithm(FusionMode::COMPLEMENTARY); // Default
+imu.setFilterWeight(0.98f);                        // Alpha weight in [0.0, 1.0] (default: 0.98f)
 ```
-Outputs quaternions (`m.qw, m.qx, m.qy, m.qz`) and Euler angles (`m.pitch, m.roll, m.yaw`).
+Outputs pitch, roll, yaw, and computed quaternions (`m.qw, m.qx, m.qy, m.qz`).
 
-### 2. Complementary Filter
-A simpler tilt filter combining integrated gyro rates with gravity tilt:
+### 2. Madgwick AHRS
+Combines accelerometer and gyroscope data using gradient descent orientation estimation:
 ```cpp
-imu.setFusionAlgorithm(FusionMode::COMPLEMENTARY);
-imu.setFilterWeight(0.98f);                   // Alpha weight in [0.0, 1.0] (default: 0.98f)
+imu.setFusionAlgorithm(FusionMode::MADGWICK);
+imu.setMadgwickBeta(0.1f);                    // Filter gain (default: 0.1f)
 ```
 
 ---

@@ -22,7 +22,7 @@ using RangeDPS        = BMI160_ESPx_Types::RangeDPS;
  * 
  * Features:
  * - Range and rate configuration (setAccelRange, setGyroRange, setDataRate).
- * - Orientation estimation (pitch, roll, yaw, quaternions) via Madgwick or Complementary filter.
+ * - Orientation estimation (pitch, roll, yaw, quaternions) via Complementary filter (default) or Madgwick.
  * - 9-clock I2C bus recovery if SDA is held low.
  * - Stationary gyro calibration, tare zeroing, and coordinate remapping / inversion.
  * - FreeRTOS mutex around I2C transactions.
@@ -86,7 +86,7 @@ public:
     bool setDLPF(FilterBandwidth bw = FilterBandwidth::OSR4);
 
     // Sensor Fusion Configuration
-    void setFusionAlgorithm(FusionMode mode = FusionMode::MADGWICK);
+    void setFusionAlgorithm(FusionMode mode = FusionMode::COMPLEMENTARY);
     void setFilterWeight(float alpha = 0.98f);
     void setMadgwickBeta(float beta = 0.1f);
     void setDynamicAccelRejection(bool enable) { _dynamic_accel_rejection = enable; }
@@ -134,7 +134,7 @@ private:
     uint32_t _freq = 400000;
 
     bool _use_degrees = true;
-    FusionMode _fusion_mode = FusionMode::MADGWICK;
+    FusionMode _fusion_mode = FusionMode::COMPLEMENTARY;
     FilterBandwidth _active_bw = FilterBandwidth::OSR4;
     uint16_t _active_odr_hz = 100;
     ErrorCode _last_error = ErrorCode::NONE;

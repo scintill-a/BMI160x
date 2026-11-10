@@ -221,8 +221,8 @@ Convenience methods to read the latest cached values:
 
 ### Orientation Filters
 
-#### `void setFusionAlgorithm(FusionMode mode = FusionMode::MADGWICK)`
-* **Description:** Selects active algorithm (`FusionMode::MADGWICK` or `FusionMode::COMPLEMENTARY`).
+#### `void setFusionAlgorithm(FusionMode mode = FusionMode::COMPLEMENTARY)`
+* **Description:** Selects active algorithm (`FusionMode::COMPLEMENTARY` or `FusionMode::MADGWICK`).
 
 #### `void setMadgwickBeta(float beta = 0.1f)`
 * **Description:** Filter gain beta for Madgwick algorithm.

@@ -294,7 +294,7 @@ void BMI160_ESPx::setDegrees(bool enable_degrees) {
 }
 
 /**
- * @brief Selects orientation fusion engine (FusionMode::COMPLEMENTARY or MADGWICK).
+ * @brief Selects orientation fusion engine (FusionMode::COMPLEMENTARY or MADGWICK; default: COMPLEMENTARY).
  * @param mode Target sensor fusion algorithm.
  */
 void BMI160_ESPx::setFusionAlgorithm(FusionMode mode) {
