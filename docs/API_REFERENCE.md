@@ -1,437 +1,378 @@
-# BMI160_ESPx API Reference
+# BMI160x v2.0.0 — Technical & API Reference
 
-An Arduino and PlatformIO C++ library for the Bosch BMI160 6-axis IMU on ESP32 microcontrollers.
+Complete hardware specification guide for the **Bosch BMI160 6-axis IMU** paired with the full API reference for the **BMI160x** cross-MCU C++ library.
 
 ---
 
 ## Table of Contents
 
-1. [Coordinate System](#1-coordinate-system)
-2. [Data Structures & Enumerations](#2-data-structures--enumerations)
-3. [Method Reference](#3-method-reference)
-   - [Constructor & Destructor](#constructor--destructor)
-   - [Initialization & Bus Recovery](#initialization--bus-recovery)
-   - [Motion Reading](#motion-reading)
-   - [Direct Accessors](#direct-accessors)
+1. [Bosch BMI160 Hardware Reference](#1-bosch-bmi160-hardware-reference)
+   - [Electrical & I2C Specifications](#electrical--i2c-specifications)
+   - [Register Map Used by BMI160x](#register-map-used-by-bmi160x)
+   - [Sensitivity & Scaling Tables](#sensitivity--scaling-tables)
+   - [Output Data Rate (ODR) & DLPF Bandwidth](#output-data-rate-odr--dlpf-bandwidth)
+   - [Power-Up Sequence & Settling Delays](#power-up-sequence--settling-delays)
+   - [Die Temperature Formula](#die-temperature-formula)
+   - [Coordinate System & Conventions](#coordinate-system--conventions)
+2. [Library Architecture & Data Pipeline](#2-library-architecture--data-pipeline)
+3. [Data Structures & Enumerations](#3-data-structures--enumerations)
+4. [Top-Level Facade API (`BMI160x`)](#4-top-level-facade-api-bmi160x)
+   - [Initialization](#initialization)
+   - [Layered Data Acquisition](#layered-data-acquisition)
+   - [Cached Accessors](#cached-accessors)
    - [Sensor Configuration](#sensor-configuration)
-   - [Orientation Filters](#orientation-filters)
-   - [Coordinate Frame Remapping & Axis Inversion](#coordinate-frame-remapping--axis-inversion)
-   - [Tare Zeroing](#tare-zeroing)
-   - [Calibration & Bias Compensation](#calibration--bias-compensation)
-   - [Digital Filtering](#digital-filtering)
-   - [Diagnostics & Register Access](#diagnostics--register-access)
-4. [Internal State Variables](#4-internal-state-variables)
-5. [Examples](#5-examples)
+   - [Orientation Filter Selection & Tuning](#orientation-filter-selection--tuning)
+   - [Mounting, Sign Inversion & Tare](#mounting-sign-inversion--tare)
+   - [Stationary Gyro Calibration](#stationary-gyro-calibration)
+   - [Diagnostics & Low-Level Register Access](#diagnostics--low-level-register-access)
+5. [Standalone Modular APIs](#5-standalone-modular-apis)
+   - [`BMI160xDriver` (Hardware Only)](#bmi160xdriver-hardware-only)
+   - [`BMI160xFusion` (Pure Math Orientation Engine)](#bmi160xfusion-pure-math-orientation-engine)
+   - [`BMI160xBus` (I2C Transport & Bus Recovery)](#bmi160xbus-i2c-transport--bus-recovery)
+6. [Engineering Recipes & Best Practices](#6-engineering-recipes--best-practices)
 
 ---
 
-## 1. Coordinate System
+## 1. Bosch BMI160 Hardware Reference
 
-### Coordinate Conventions
-* **Sensor Frame:** Right-handed Cartesian coordinate system:
-  * **+X:** Towards connector / forward
-  * **+Y:** Left
-  * **+Z:** Upwards out of the sensor package (+1g when laying flat on a table)
-* **Attitude Angles:**
-  * **Pitch:** Rotation around lateral Y-axis (nose up/down). Range: -90.0° to +90.0° (or -π/2 to +π/2 rad).
-  * **Roll:** Rotation around longitudinal X-axis (banking left/right). Range: -180.0° to +180.0° (or -π to +π rad).
-  * **Yaw:** Rotation around vertical Z-axis (heading). Range: -180.0° to +180.0° (or -π to +π rad).
-* **Quaternions:** Hamilton unit quaternion convention `[qw, qx, qy, qz]` where `qw² + qx² + qy² + qz² = 1.0`.
+### Electrical, I2C & SPI Specifications
 
-### Data Flow
-When `read()` is called:
+| Parameter | Value / Range | Notes |
+| :--- | :--- | :--- |
+| **Supply Voltage (VDD / VDDIO)** | 1.71 V – 3.6 V (typical **3.3 V**) | **Not 5V tolerant.** Use a level shifter on 5V Arduino boards. |
+| **7-bit I2C Address** | `0x68` (SDO/SA0 = GND) or `0x69` (SDO/SA0 = VDDIO) | Auto-probed in order `0x68` → `0x69` when `address = 0`. |
+| **I2C Clock Speed** | Standard 100 kHz / Fast 400 kHz (up to 1 MHz) | Boot handshake runs at 100 kHz on ESP32 before stepping up to target speed. |
+| **4-Wire SPI Mode & Speed** | `SPI_MODE0` (or `MODE3`), MSB first, up to **10 MHz** | Uses `reg \| 0x80` for reads and `reg & 0x7F` for writes; requires dummy read of `0x7F` on boot and after soft reset to enter SPI mode. |
+| **Chip ID (`REG_CHIP_ID`, `0x00`)** | `0xD1` | Verified during `begin()` and `isConnected()`. |
+| **Data Format** | Signed 16-bit two's complement, Little-Endian | Low byte at lower address (`LSB` first, `MSB` second). |
+| **Atomic 6-Axis Burst** | 12 bytes starting at `0x0C` (`0x0C`–`0x17`) | Hardware shadow registers guarantee coherent gyro + accel snapshots when read in a single burst. |
+
+### Register Map Used by BMI160x
+
+Defined in [`src/BMI160x_Registers.h`](../src/BMI160x_Registers.h):
+
+| Address | Constant | Access | Description |
+| :--- | :--- | :---: | :--- |
+| `0x00` | `REG_CHIP_ID` | R | Chip identification register (returns `0xD1`). |
+| `0x02` | `REG_ERR_REG` | R | Hardware error flags. |
+| `0x03` | `REG_PMU_STATUS` | R | Active power mode status for accel, gyro, and mag interface. |
+| `0x0C`–`0x11` | `REG_DATA_GYRO` | R | 6-byte gyroscope data (`GX_L, GX_H, GY_L, GY_H, GZ_L, GZ_H`). |
+| `0x12`–`0x17` | `REG_DATA_ACCEL` | R | 6-byte accelerometer data (`AX_L, AX_H, AY_L, AY_H, AZ_L, AZ_H`). |
+| `0x1B` | `REG_STATUS` | R | Data-ready flags (`drdy_acc`, `drdy_gyr`). |
+| `0x20`–`0x21` | `REG_TEMP_L` / `H` | R | Signed 16-bit silicon die temperature (`0x8000` = invalid). |
+| `0x40` | `REG_ACC_CONF` | R/W | Accelerometer ODR `[3:0]` and DLPF bandwidth `[6:4]`. |
+| `0x41` | `REG_ACC_RANGE` | R/W | Accelerometer full-scale range selector. |
+| `0x42` | `REG_GYR_CONF` | R/W | Gyroscope ODR `[3:0]` and DLPF bandwidth `[5:4]`. |
+| `0x43` | `REG_GYR_RANGE` | R/W | Gyroscope full-scale range selector. |
+| `0x7E` | `REG_CMD` | W | Command register (`0xB6` soft reset, `0x11` accel normal, `0x15` gyro normal). |
+| `0x7F` | `REG_SPI_WAKE_DUMMY` | R | Dummy read target used to generate a CSB rising edge and switch the silicon into SPI mode. |
+
+### Sensitivity & Scaling Tables
+
+#### Accelerometer (`REG_ACC_RANGE`, `0x41`)
+
+| Enum (`AccelRange`) | Register Value | Full-Scale Range | Sensitivity (`LSB/g`) | Resolution (`mg/LSB`) |
+| :--- | :---: | :---: | :---: | :---: |
+| `AccelRange::G_2` *(default)* | `0x03` | ±2 g | `16384.0` | 0.061 mg |
+| `AccelRange::G_4` | `0x05` | ±4 g | `8192.0` | 0.122 mg |
+| `AccelRange::G_8` | `0x08` | ±8 g | `4096.0` | 0.244 mg |
+| `AccelRange::G_16` | `0x0C` | ±16 g | `2048.0` | 0.488 mg |
+
 ```text
-1. Burst read (0x0C - 0x17)
-   │
-2. Scale conversion (LSB to g and deg/s)
-   │
-3. Axis remapping (setAxisRemap)
-   │
-4. Gyro bias subtraction (calibrate / setGyroOffsets)
-   │
-5. Deadband (ZUPT) and dynamic acceleration gating
-   │
-6. Orientation filter (Complementary or Madgwick)
-   │
-7. Angle calculation (Roll, Pitch, Yaw, Quaternions)
-   │
-8. Axis sign inversion (invertPitch / invertRoll / invertYaw)
-   │
-9. Tare offset subtraction (tare / setTare)
+accel_g = (float)raw_int16 / accel_scale
 ```
+
+#### Gyroscope (`REG_GYR_RANGE`, `0x43`)
+
+| Enum (`GyroRange`) | Register Value | Full-Scale Range | Sensitivity (`LSB/(deg/s)`) | Resolution (`mdps/LSB`) |
+| :--- | :---: | :---: | :---: | :---: |
+| `GyroRange::DPS_125` | `0x04` | ±125 deg/s | `262.4` | 3.81 mdps |
+| `GyroRange::DPS_250` *(default)* | `0x03` | ±250 deg/s | `131.2` | 7.62 mdps |
+| `GyroRange::DPS_500` | `0x02` | ±500 deg/s | `65.6` | 15.24 mdps |
+| `GyroRange::DPS_1000` | `0x01` | ±1000 deg/s | `32.8` | 30.49 mdps |
+| `GyroRange::DPS_2000` | `0x00` | ±2000 deg/s | `16.4` | 60.98 mdps |
+
+```text
+gyro_dps = ((float)raw_int16 / gyro_scale) - bias_dps
+```
+
+### Output Data Rate (ODR) & DLPF Bandwidth
+
+Both `REG_ACC_CONF` (`0x40`) and `REG_GYR_CONF` (`0x42`) encode `odr_code | bandwidth_code`:
+
+| `OutputDataRate` | Code (`[3:0]`) | Sample Period |
+| :--- | :---: | :---: |
+| `HZ_25` | `0x06` | 40.0 ms |
+| `HZ_50` | `0x07` | 20.0 ms |
+| `HZ_100` *(default)* | `0x08` | 10.0 ms |
+| `HZ_200` | `0x09` | 5.0 ms |
+| `HZ_400` | `0x0A` | 2.5 ms |
+| `HZ_800` | `0x0B` | 1.25 ms |
+| `HZ_1600` | `0x0C` | 0.625 ms |
+
+| `FilterBandwidth` | Code (`[6:4]`) | Behavior |
+| :--- | :---: | :--- |
+| `OSR4` *(default)* | `0x00` | 4× internal oversampling — strongest high-frequency vibration rejection. |
+| `OSR2` | `0x10` | 2× internal oversampling — balanced latency vs. noise suppression. |
+| `NORMAL` | `0x20` | Standard filter mode — widest passband and lowest phase delay. |
+
+### Power-Up Sequence & Settling Delays
+
+On power-on or soft reset, both BMI160 sensor cores boot in **Suspend Mode** (< 5 μA) and output stale/zero data until transitioned to Normal Mode. `begin()` handles this automatically:
+
+1. `REG_CMD ← 0xB6` (`CMD_SOFT_RESET`) → wait **100 ms** (ASIC reloads OTP trim registers).
+2. `REG_CMD ← 0x11` (`CMD_ACC_PM_NORMAL`) → wait **50 ms** (accelerometer analog front-end settles).
+3. `REG_CMD ← 0x15` (`CMD_GYR_PM_NORMAL`) → wait **85 ms** (MEMS Coriolis drive loop locks).
+4. Write default ranges (`±2g`, `±250 deg/s`) and ODR/DLPF (`100 Hz`, `OSR4`).
+
+### Die Temperature Formula
+
+```text
+raw_temp = int16_t((TEMP_H << 8) | TEMP_L)
+if raw_temp == -32768 (0x8000): reading is invalid (Error::TEMP_INVALID)
+temp_C   = 23.0 + (raw_temp × 0.001953125)   // 1/512 °C per LSB
+```
+
+### Coordinate System & Conventions
+
+- **Right-Handed Sensor Frame:**
+  - `+X`: Forward
+  - `+Y`: Left
+  - `+Z`: Upward (`+1.0g` when lying flat on a horizontal table)
+- **Euler Angles (Intrinsic Z-Y-X / Aerospace Yaw-Pitch-Roll):**
+  - **Pitch:** Rotation about Y (`-90°` to `+90°`, nose up/down).
+  - **Roll:** Rotation about X (`-180°` to `+180°`, bank left/right).
+  - **Yaw:** Rotation about Z (`-180°` to `+180°`, heading; gyro-integrated since BMI160 is 6-DOF without a magnetometer).
+- **Quaternion:** Hamilton unit quaternion `[qw, qx, qy, qz]` satisfying `qw² + qx² + qy² + qz² = 1.0`.
 
 ---
 
-## 2. Data Structures & Enumerations
+## 2. Library Architecture & Data Pipeline
 
-All types reside in namespace `BMI160_ESPx_Types` and are aliased into the global scope in `BMI160_ESPx.h`.
+`BMI160x` is structured into clean, single-responsibility C++ modules with **zero dynamic memory allocation** and **zero virtual dispatch**:
 
-### `Motion`
-Telemetry and attitude structure.
+```text
++-------------------------------------------------------------------+
+|                        BMI160x (Facade)                           |
+|   readRaw()   |   readSensor()   |   readMotion()   |  temp/cfg   |
++---------------+------------------+------------------+-------------+
+        |                  |                   |
+        v                  v                   v
+  [BMI160xBus]       [BMI160xDriver]     [BMI160xFusion]
+  - I2C burst/reg    - Scale (LSB->unit) - Rollover-safe dt
+  - 9-clock recovery - Gyro bias removal - ZUPT deadband
+  - ESP32 mutex      - Axis remapping    - Dynamic accel gating
+                                         - Complementary / Madgwick
+                                         - Invert & Tare
+```
+
+### What Each Read Layer Runs
+
+| Call | I2C Transaction | Scale + Bias + Remap | Orientation Fusion | Extra Temp I2C Read |
+| :--- | :---: | :---: | :---: | :---: |
+| `readRaw(raw)` | 12-byte burst (`0x0C–0x17`) | No | No | No |
+| `readSensor(s)` | 12-byte burst (`0x0C–0x17`) | Yes | No | No |
+| `readMotion(m)` | 12-byte burst (`0x0C–0x17`) | Yes | Yes | No |
+| `readTemperature(t)` | 2-byte burst (`0x20–0x21`) | Temp formula | No | Yes (explicit) |
+
+---
+
+## 3. Data Structures & Enumerations
+
+All types live in `namespace BMI160xTypes` ([`src/BMI160x_Types.h`](../src/BMI160x_Types.h)) and are re-exported directly under `BMI160x::` (e.g., `BMI160x::Motion`, `BMI160x::Axis::POS_X`).
+
+### Structs
+
 ```cpp
+struct RawData {
+    int16_t ax, ay, az; // Raw accelerometer LSBs
+    int16_t gx, gy, gz; // Raw gyroscope LSBs
+};
+
+struct SensorData {
+    float ax, ay, az;      // Linear acceleration in g
+    float gx, gy, gz;      // Angular velocity in deg/s (or rad/s)
+    uint32_t timestamp_us; // micros() capture timestamp
+};
+
+struct Orientation {
+    float pitch, roll, yaw; // Euler angles (deg or rad)
+    float qw, qx, qy, qz;   // Hamilton unit quaternion
+};
+
 struct Motion {
-    // Accelerometer linear acceleration in units of g (1g ≈ 9.80665 m/s²)
-    float ax = 0.0f;
-    float ay = 0.0f;
-    float az = 0.0f;
-
-    // Gyroscope angular velocity in deg/s (or rad/s if setDegrees(false))
-    float gx = 0.0f;
-    float gy = 0.0f;
-    float gz = 0.0f;
-
-    // Orientation Euler angles in degrees (or rad)
-    float pitch = 0.0f;
-    float roll  = 0.0f;
-    float yaw   = 0.0f;
-
-    // Unit quaternion (Hamilton convention: qw + qx*i + qy*j + qz*k)
-    float qw = 1.0f;
-    float qx = 0.0f;
-    float qy = 0.0f;
-    float qz = 0.0f;
-
-    // Die temperature in °C
-    float temperature = 0.0f;
-
-    // Timestamp in microseconds (esp_timer_get_time())
-    uint64_t timestamp_us = 0;
+    float ax, ay, az;       // Linear acceleration in g
+    float gx, gy, gz;       // Angular velocity in deg/s (or rad/s)
+    float pitch, roll, yaw; // Euler angles (deg or rad)
+    float qw, qx, qy, qz;   // Hamilton unit quaternion
+    uint32_t timestamp_us;  // micros() capture timestamp
 };
 ```
 
-### `RawMotion`
-Structure for uncalibrated 16-bit register values.
-```cpp
-struct RawMotion {
-    int16_t ax = 0;
-    int16_t ay = 0;
-    int16_t az = 0;
-    int16_t gx = 0;
-    int16_t gy = 0;
-    int16_t gz = 0;
-};
-```
+### Enums
 
-### `FusionMode`
-```cpp
-enum class FusionMode : uint8_t {
-    COMPLEMENTARY = 0, // Tilt filter
-    MADGWICK      = 1  // Quaternion AHRS filter
-};
-```
-
-### `FilterBandwidth`
-```cpp
-enum class FilterBandwidth : uint8_t {
-    OSR4   = 0x00, // 4× oversampling
-    OSR2   = 0x10, // 2× oversampling
-    NORMAL = 0x20  // Normal mode (cutoff frequency = 0.5 × ODR)
-};
-```
-
-### `RangeG` & `RangeDPS`
-```cpp
-enum class RangeG : uint8_t { G_2 = 2, G_4 = 4, G_8 = 8, G_16 = 16 };
-enum class RangeDPS : uint16_t { DPS_125 = 125, DPS_250 = 250, DPS_500 = 500, DPS_1000 = 1000, DPS_2000 = 2000 };
-```
-
-### `ErrorCode`
-```cpp
-enum class ErrorCode : uint8_t {
-    NONE = 0,
-    ERR_NO_PULLUP,
-    ERR_CHIP_NOT_FOUND,
-    ERR_RESET_TIMEOUT,
-    ERR_I2C_NACK,
-    ERR_MUTEX_TIMEOUT
-};
-```
+| Enum | Values |
+| :--- | :--- |
+| `AccelRange` | `G_2`, `G_4`, `G_8`, `G_16` |
+| `GyroRange` | `DPS_125`, `DPS_250`, `DPS_500`, `DPS_1000`, `DPS_2000` |
+| `OutputDataRate` | `HZ_25`, `HZ_50`, `HZ_100`, `HZ_200`, `HZ_400`, `HZ_800`, `HZ_1600` |
+| `FilterBandwidth` | `OSR4` *(default)*, `OSR2`, `NORMAL` |
+| `FusionMode` | `COMPLEMENTARY` *(default)*, `MADGWICK` |
+| `AngleUnit` | `DEGREES` *(default)*, `RADIANS` |
+| `Axis` | `POS_X`, `NEG_X`, `POS_Y`, `NEG_Y`, `POS_Z`, `NEG_Z` |
+| `BusType` | `I2C` *(default)*, `SPI` |
+| `Error` | `NONE`, `BUS_STUCK_OR_NO_PULLUP`, `CHIP_NOT_FOUND`, `I2C_WRITE_FAILED`, `I2C_READ_FAILED`, `INVALID_PARAMETER`, `MUTEX_TIMEOUT`, `TEMP_INVALID` |
 
 ---
 
-## 3. Method Reference
+## 4. Top-Level Facade API (`BMI160x`)
 
-### Constructor & Destructor
+Include `#include <BMI160x.h>` and construct either:
+- **I2C:** `BMI160x imu(Wire);` *(defaults to `Wire`)*
+- **SPI:** `BMI160x imu(CS_PIN, SPI, 4000000);` *(or default `BMI160x imu;` + `imu.beginSPI(...)`)*
 
-#### `explicit BMI160_ESPx(TwoWire &wire = Wire)`
-* **Description:** Initializes the driver instance and allocates the FreeRTOS recursive mutex.
-* **Parameters:** `wire` - Reference to TwoWire peripheral (defaults to `Wire`).
+### Initialization
 
-#### `virtual ~BMI160_ESPx()`
-* **Description:** Cleans up the instance and deallocates the mutex.
+| Method | Description |
+| :--- | :--- |
+| `bool begin(uint8_t address = 0)` | **Universal (all MCUs, I2C or SPI).** Call `Wire.begin()` (for I2C) or `SPI.begin()` (for SPI) first. In SPI mode, issues the `0x7F` wake read before probing and again after soft reset. Sets defaults (`±2g`, `±250 deg/s`, `100 Hz`, `OSR4`) and aligns initial orientation to gravity. |
+| `bool beginSPI(int cs_pin, SPIClass &spi = SPI, uint32_t spi_freq = 4000000)` | **4-Wire SPI initializer.** Configures the bus for SPI (`SPI_MODE0`, up to 10 MHz) and initializes the sensor. Call `SPI.begin()` first. |
+| `bool begin(int sda, int scl, uint32_t frequency = 400000, uint8_t address = 0)` | **ESP32 / ESP8266 I2C convenience.** Runs 9-clock bus recovery, initializes `Wire.begin(sda, scl)` at 100 kHz for probing/reset, then raises I2C clock to `frequency`. |
 
----
+### Layered Data Acquisition
 
-### Initialization & Bus Recovery
+| Method | Returns | Description |
+| :--- | :---: | :--- |
+| `bool readRaw(RawData &out)` | `bool` | Reads raw 16-bit signed LSBs (`0x0C`–`0x17`). Fastest possible read. |
+| `bool readSensor(SensorData &out)` | `bool` | Reads calibrated `g` and `deg/s` (or `rad/s`) with bias removal and axis remapping. Updates `getLastSensor()`. Skips orientation fusion. |
+| `bool readMotion(Motion &out)` | `bool` | Reads sensor data, advances active fusion filter using rollover-safe `dt`, and populates `out`. Updates both `getLastSensor()` and `getLastMotion()`. |
+| `bool readTemperature(float &temp_c)` | `bool` | Reads silicon die temperature in °C. Returns `false` (`Error::TEMP_INVALID`) if register holds `0x8000`. |
 
-#### `bool begin(int sda = 21, int scl = 22, uint32_t frequency = 400000, uint8_t address = 0)`
-* **Description:** Initializes communication with the sensor.
-  1. Checks SDA and SCL lines. If SDA is pulled low by a stuck device, generates 9 clock pulses on SCL to clear it.
-  2. Probes addresses `0x68` and `0x69` for Chip ID `0xD1`.
-  3. Soft-resets the chip (`0xB6`).
-  4. Powers on Accelerometer and Gyroscope in normal mode.
-  5. Sets defaults: ±2g, ±250 °/s, 100 Hz ODR.
-  6. Sets the I2C clock frequency.
+### Cached Accessors
 
----
+Return values from the most recent `readSensor()` or `readMotion()` call without triggering an I2C transaction:
 
-### Motion Reading
-
-#### `bool read(Motion &m)`
-* **Description:** Reads gyro and accel registers (`0x0C` - `0x17`), converts to engineering units, updates orientation filters, and populates `m`.
-* **Returns:** `true` on success; `false` on bus error or timeout.
-
-#### `Motion read()`
-* **Description:** Value-returning overload of `read(Motion &m)`.
-
-#### `const Motion& getLastMotion() const`
-* **Description:** Returns a reference to the `Motion` struct from the most recent read.
-
-#### `float getTemperature()`
-* **Description:** Reads die temperature in °C. Rate-limited to 500 ms internally.
-
----
-
-### Direct Accessors
-
-Convenience methods to read the latest cached values:
-* `float getPitch() const`
-* `float getRoll() const`
-* `float getYaw() const`
-* `float getAccelX() const`, `float getAccelY() const`, `float getAccelZ() const`
-* `float getGyroX() const`, `float getGyroY() const`, `float getGyroZ() const`
-
----
+- `const SensorData &getLastSensor() const`
+- `const Motion &getLastMotion() const`
+- `float getAccelX() const`, `getAccelY() const`, `getAccelZ() const`
+- `float getGyroX() const`, `getGyroY() const`, `getGyroZ() const`
+- `float getPitch() const`, `getRoll() const`, `getYaw() const`
 
 ### Sensor Configuration
 
-#### `bool setAccelRange(uint8_t g = 2)` / `bool setAccelRange(RangeG range)`
-* **Description:** Sets accelerometer range: 2, 4, 8, or 16 g.
+| Method | Description |
+| :--- | :--- |
+| `bool setAccelRange(AccelRange range)` / `setAccelRange(uint8_t g)` | Sets `±2`, `±4`, `±8`, or `±16 g` and updates internal scaling factor. |
+| `bool setGyroRange(GyroRange range)` / `setGyroRange(uint16_t dps)` | Sets `±125`, `±250`, `±500`, `±1000`, or `±2000 deg/s`. |
+| `bool setDataRate(OutputDataRate odr)` / `setDataRate(uint16_t hz)` | Sets synchronized ODR (`25`–`1600 Hz`) for both accel and gyro cores while preserving DLPF mode. |
+| `bool setDLPF(FilterBandwidth bw)` | Configures on-chip oversampling (`OSR4`, `OSR2`, `NORMAL`). |
+| `void setAngleUnit(AngleUnit unit)` / `AngleUnit getAngleUnit() const` | Switches gyro and Euler outputs between `DEGREES` and `RADIANS`. |
 
-#### `bool setGyroRange(uint16_t dps = 250)` / `bool setGyroRange(RangeDPS range)`
-* **Description:** Sets gyroscope range: 125, 250, 500, 1000, or 2000 °/s.
+### Orientation Filter Selection & Tuning
 
-#### `bool setDataRate(uint16_t hz = 100)`
-* **Description:** Sets output data rate: 25, 50, 100, 200, 400, 800, or 1600 Hz.
+| Method | Default | Description |
+| :--- | :---: | :--- |
+| `void setFusionMode(FusionMode mode)` | `COMPLEMENTARY` | Switches between `COMPLEMENTARY` and `MADGWICK`, resetting and re-aligning orientation to gravity. |
+| `FusionMode getFusionMode() const` | — | Returns the active fusion mode. |
+| `void setComplementaryAlpha(float alpha)` | `0.98f` | Gyro trust factor in `[0.0, 1.0]` for the Complementary filter. Higher = smoother/more gyro trust, slower gravity correction. |
+| `void setMadgwickBeta(float beta)` | `0.10f` | Gradient-descent convergence gain (rad/s) for Madgwick AHRS. |
+| `void setDynamicAccelRejection(bool enable)` | `true` | Ignores accelerometer tilt correction when `\|a_norm - 1.0g\| > 0.25g` and linearly attenuates between `0.10g` and `0.25g`. |
+| `void setZUPT(bool enable, float threshold_dps)` | `true, 0.35f` | Clamps gyro rates to `0.0` when `0.90g <= \|a\| <= 1.10g` and all gyro axes are below `threshold_dps`, eliminating static yaw drift. |
+| `void resetOrientation()` | — | Resets angles/quaternion/timestamp and immediately re-aligns pitch & roll to the live gravity vector. |
 
-#### `void setDegrees(bool enable_degrees = true)`
-* **Description:** `true` for degrees (° and deg/s); `false` for radians.
+### Mounting, Sign Inversion & Tare
 
----
+| Method | Description |
+| :--- | :--- |
+| `void setAxisRemap(Axis x, Axis y, Axis z)` | Remaps sensor axes to your PCB/robot body frame using `POS_X/NEG_X/POS_Y/NEG_Y/POS_Z/NEG_Z`, then re-aligns attitude. |
+| `void invertPitch/Roll/Yaw(bool invert = true)` | Flips sign of output Euler angle while keeping active tare consistent. |
+| `bool isPitch/Roll/YawInverted() const` | Queries active sign inversion flags. |
+| `void tare()` | Captures current orientation as `(0, 0, 0)` reference. |
+| `void setTare(float p, float r, float y)` | Restores saved tare offsets (in active `AngleUnit`). |
+| `void getTare(float &p, float &r, float &y) const` | Exports active tare offsets (in active `AngleUnit`). |
+| `void getRawOrientation(float &p, float &r, float &y) const` | Reads un-inverted, un-tared internal attitude angles. |
+| `void resetTare()` | Clears tare offsets back to `0`. |
 
-### Orientation Filters
+### Stationary Gyro Calibration
 
-#### `void setFusionAlgorithm(FusionMode mode = FusionMode::COMPLEMENTARY)`
-* **Description:** Selects active algorithm (`FusionMode::COMPLEMENTARY` or `FusionMode::MADGWICK`).
+| Method | Description |
+| :--- | :--- |
+| `bool calibrate(uint16_t samples = 200)` | Samples the stationary sensor paced to the active ODR (`1000 / ODR` ms per sample), averages gyro zero-rate bias offsets, and aligns initial attitude to the averaged gravity vector. |
+| `void setGyroOffsets(float bx, float by, float bz)` | Manually loads sensor-frame gyro bias offsets in `deg/s` (e.g., from EEPROM or ESP32 NVS). |
+| `void getGyroOffsets(float &bx, float &by, float &bz) const` | Exports current gyro bias offsets in `deg/s`. |
 
-#### `void setMadgwickBeta(float beta = 0.1f)`
-* **Description:** Filter gain beta for Madgwick algorithm.
+### Diagnostics & Low-Level Register Access
 
-#### `void setFilterWeight(float alpha = 0.98f)`
-* **Description:** Weight factor alpha for Complementary filter.
-
-#### `void setDynamicAccelRejection(bool enable)`
-* **Description:** Ignores accelerometer correction during periods of linear acceleration.
-
-#### `void setZUPT(bool enable, float threshold_dps = 0.35f)`
-* **Description:** Zero-velocity update: clamps gyro rates below `threshold_dps` to zero when stationary to reduce yaw drift.
-
-#### `void resetOrientation()`
-* **Description:** Resets orientation angles to 0 and re-aligns quaternion to gravity vector.
-
----
-
-### Coordinate Frame Remapping & Axis Inversion
-
-#### `void setAxisRemap(int8_t x_axis = 1, int8_t y_axis = 2, int8_t z_axis = 3)`
-* **Description:** Remaps sensor axes (+/-1, +/-2, +/-3) to match board orientation.
-
-#### `void invertPitch(bool invert = true)` / `invertRoll(bool invert = true)` / `invertYaw(bool invert = true)`
-* **Description:** Inverts angle sign.
-
----
-
-### Tare Zeroing
-
-#### `void tare()`
-* **Description:** Sets current angles as zero reference. Subsequent reads will be offset relative to this reference.
-
-#### `void setTare(float pitch_offset, float roll_offset, float yaw_offset)`
-* **Description:** Manually sets tare offsets (useful when restoring calibration from storage).
-
-#### `void getTare(float &pitch_offset, float &roll_offset, float &yaw_offset) const`
-* **Description:** Reads active tare offsets.
-
-#### `void resetTare()`
-* **Description:** Clears tare offsets to zero.
+| Method | Description |
+| :--- | :--- |
+| `Error getLastError() const` | Returns the structured `Error` code from the last driver call. |
+| `const char *getErrorString() const` | Returns a human-readable string describing the last error. |
+| `bool isConnected()` | Probes `REG_CHIP_ID` (`0x00`) and verifies `0xD1`. |
+| `bool softReset()` | Issues `CMD_SOFT_RESET` (`0xB6`), waits 100 ms, and re-wakes SPI mode automatically if using SPI. |
+| `BusType getBusType() const` | Returns active transport (`BusType::I2C` or `BusType::SPI`). |
+| `uint8_t getAddress() const` | Returns active 7-bit I2C address (`0x68` or `0x69`; `0` in SPI mode). |
+| `int getCSPin() const` | Returns active SPI chip-select pin (`-1` in I2C mode). |
+| `uint16_t getDataRate() const` | Returns active configured ODR in Hz. |
+| `bool writeRegister(uint8_t reg, uint8_t value)` | Direct single-byte register write. |
+| `bool readRegister(uint8_t reg, uint8_t &value)` | Direct single-byte register read. |
+| `bool readBurst(uint8_t start_reg, uint8_t *buf, size_t len)` | Direct multi-byte burst read (1–255 bytes). |
+| `BMI160xDriver &driver()` / `BMI160xFusion &fusion()` | Direct access to the underlying driver and fusion modules. |
 
 ---
 
-### Calibration & Bias Compensation
+## 5. Standalone Modular APIs
 
-#### `void calibrate(uint16_t samples = 200)`
-* **Description:** Takes samples while the sensor is at rest, averages gyro zero-rate biases, and aligns attitude to gravity. Sensor must remain still.
+### `BMI160xDriver` (Hardware Only)
 
-#### `void setGyroOffsets(float bx, float by, float bz)`
-* **Description:** Manually sets gyro bias offsets (in deg/s).
+Header: `#include <BMI160x_Driver.h>`
 
-#### `void getGyroOffsets(float &bx, float &by, float &bz) const`
-* **Description:** Reads current gyro bias offsets.
+Use `BMI160xDriver` directly when you only need `readRaw()`, `readSensor()`, `readTemperature()`, and `calibrateGyro()`—no fusion code or state is compiled into your firmware. See [`examples/07_ModularDriverOnly`](../examples/07_ModularDriverOnly/07_ModularDriverOnly.ino).
 
----
+### `BMI160xFusion` (Pure Math Orientation Engine)
 
-### Digital Filtering
+Header: `#include <BMI160x_Fusion.h>`
 
-#### `bool setDLPF(FilterBandwidth bw = FilterBandwidth::OSR4)`
-* **Description:** Sets hardware oversampling mode (`OSR4`, `OSR2`, or `NORMAL`).
+Zero Arduino/I2C dependencies; can run on any microcontroller or be unit-tested on a host PC:
 
----
+```cpp
+BMI160xFusion filter;
+filter.setMode(BMI160xFusion::FusionMode::MADGWICK);
+filter.alignToGravity(ax, ay, az);
 
-### Diagnostics & Register Access
+// Deterministic dt update (in seconds):
+BMI160xFusion::Orientation o = filter.update(ax, ay, az, gx_dps, gy_dps, gz_dps, 0.01f);
 
-#### `ErrorCode getLastError() const`
-* **Description:** Returns the last error recorded by the driver.
+// Or rollover-safe 32-bit microsecond timestamp update:
+o = filter.updateWithTimestamp(ax, ay, az, gx_dps, gy_dps, gz_dps, micros());
+```
 
-#### `bool isConnected()`
-* **Description:** Checks if sensor responds with chip ID `0xD1`.
+### `BMI160xBus` (I2C & SPI Transport + Bus Recovery)
 
-#### `bool softReset()`
-* **Description:** Issues software reset (`0xB6`) and waits 100 ms.
+Header: `#include <BMI160x_Bus.h>`
 
-#### `bool readRaw(RawMotion &raw)`
-* **Description:** Reads raw uncalibrated 16-bit integers without running orientation filters.
-
-#### `bool writeRegister(uint8_t reg, uint8_t value)`
-* **Description:** Writes a single byte to a register.
-
-#### `bool readRegister(uint8_t reg, uint8_t &value)`
-* **Description:** Reads a single byte from a register.
-
-#### `bool readBurst(uint8_t start_reg, uint8_t *buf, size_t length)`
-* **Description:** Multi-byte burst read from consecutive registers.
-
-#### `uint8_t getAddress() const`
-* **Description:** Returns detected I2C address (`0x68` or `0x69`).
+Provides dual-transport I2C (`TwoWire`) and 4-wire SPI (`SPIClass`, `SPI_MODE0`, up to 10 MHz) register I/O, `wakeSPI()` (dummy `0x7F` read), and `recoverBus(sda, scl)` (9 SCL pulses + manual STOP for stuck I2C buses), all protected by an RAII `BMI160xPlatform::ScopedLock` (FreeRTOS recursive mutex on ESP32, zero-cost no-op elsewhere).
 
 ---
 
-## 4. Internal State Variables
+## 6. Engineering Recipes & Best Practices
 
-| Variable | Type | Description |
+### Choosing Between Complementary and Madgwick
+
+| Criterion | Complementary *(Default)* | Madgwick AHRS |
 | :--- | :--- | :--- |
-| `_wire` | `TwoWire&` | Reference to I2C peripheral |
-| `_addr` | `uint8_t` | I2C address (`0x68` or `0x69`) |
-| `_sda`, `_scl` | `int` | Configured GPIO pins |
-| `_freq` | `uint32_t` | Configured I2C bus clock in Hz |
-| `_use_degrees` | `bool` | Output units (`true` = degrees; `false` = radians) |
-| `_fusion_mode` | `FusionMode` | Orientation algorithm (`MADGWICK` or `COMPLEMENTARY`) |
-| `_active_bw` | `FilterBandwidth` | DLPF mode |
-| `_active_odr_hz` | `uint16_t` | Output data rate in Hz |
-| `_last_error` | `ErrorCode` | Last recorded error |
-| `_dynamic_accel_rejection` | `bool` | Dynamic acceleration gating enable |
-| `_zero_velocity_update` | `bool` | Zero-velocity update (ZUPT) enable |
-| `_zupt_threshold_dps` | `float` | Angular velocity threshold for ZUPT clamping |
-| `_accel_scale` | `float` | LSB/g conversion factor |
-| `_gyro_scale` | `float` | LSB/(deg/s) conversion factor |
-| `_bias_gx`, `_bias_gy`, `_bias_gz` | `float` | Gyro zero-rate bias offsets |
-| `_filter_alpha` | `float` | Complementary filter alpha |
-| `_madgwick_beta` | `float` | Madgwick filter beta |
-| `_pitch`, `_roll`, `_yaw` | `float` | Current attitude angles |
-| `_remap_x`, `_remap_y`, `_remap_z` | `int8_t` | Axis remapping settings |
-| `_invert_pitch`, `_invert_roll`, `_invert_yaw` | `bool` | Angle sign inversion flags |
-| `_tare_pitch`, `_tare_roll`, `_tare_yaw` | `float` | Tare offset angles |
-| `_q0`, `_q1`, `_q2`, `_q3` | `float` | Madgwick quaternion state |
-| `_last_filter_us` | `uint64_t` | Timestamp of previous filter update |
-| `_cached_temp` | `float` | Cached die temperature |
-| `_last_temp_read_us` | `uint64_t` | Timestamp of previous temperature read |
-| `_last_motion` | `Motion` | Telemetry from most recent read |
-| `_mutex` | `SemaphoreHandle_t` | FreeRTOS recursive mutex |
+| **CPU / Flash Cost** | Very low (ideal for 8-bit Arduino Uno/Nano) | Moderate (best on 32-bit ESP32 / RP2040 / STM32) |
+| **Near ±90° Pitch** | Subject to Euler gimbal lock near ±90° | Singularity-free quaternion integration |
+| **Best For** | Balancing robots, tilt sensing, low-power MCUs | Drones, robotic arms, full 3D motion tracking |
 
----
+### Polling Cadence
 
-## 5. Examples
+- Call `readMotion()` at a steady rate matching or slightly below your configured ODR (e.g., `100 Hz` ODR → poll every `10 ms` using non-blocking `millis()` or `micros()`).
+- Avoid calling `delay()` for long periods between `readMotion()` calls; intervals larger than `200 ms` are clamped to `10 ms` internally to prevent integration blow-up.
 
-### Example 1: Basic Reading with Madgwick Filter
+### Persisting Calibration Across Reboots
 
-```cpp
-#include <Arduino.h>
-#include <BMI160_ESPx.h>
+Instead of requiring the device to remain motionless on every boot, calibrate once, read back offsets with `getGyroOffsets(bx, by, bz)` and `getTare(tp, tr, ty)`, store those 6 floats in **EEPROM** (Arduino AVR) or **Preferences / NVS** (ESP32), and restore them at startup with `setGyroOffsets()` and `setTare()`.
 
-BMI160_ESPx imu;
+### Multi-Tasking Safety on ESP32
 
-void setup() {
-    Serial.begin(115200);
-
-    if (!imu.begin(21, 22, 400000)) {
-        Serial.println("BMI160 initialization failed.");
-        while (1) delay(100);
-    }
-
-    Serial.println("Calibrating (keep still)...");
-    imu.calibrate(200);
-    Serial.println("Ready.");
-}
-
-void loop() {
-    Motion m = imu.read();
-    Serial.printf("Pitch: %6.1f° | Roll: %6.1f° | Yaw: %6.1f° | Temp: %.1f°C\n",
-                  m.pitch, m.roll, m.yaw, m.temperature);
-    delay(20);
-}
-```
-
----
-
-### Example 2: Saving Calibration to Preferences (NVS)
-
-```cpp
-#include <Arduino.h>
-#include <Preferences.h>
-#include <BMI160_ESPx.h>
-
-BMI160_ESPx imu;
-Preferences prefs;
-
-void setup() {
-    Serial.begin(115200);
-    imu.begin(21, 22);
-
-    prefs.begin("imu_calib", false);
-
-    if (prefs.isKey("calib_valid")) {
-        // Restore saved offsets
-        float bx = prefs.getFloat("bx", 0.0f);
-        float by = prefs.getFloat("by", 0.0f);
-        float bz = prefs.getFloat("bz", 0.0f);
-        float tp = prefs.getFloat("tp", 0.0f);
-        float tr = prefs.getFloat("tr", 0.0f);
-        float ty = prefs.getFloat("ty", 0.0f);
-
-        imu.setGyroOffsets(bx, by, bz);
-        imu.setTare(tp, tr, ty);
-        Serial.println("Restored calibration from NVS.");
-    } else {
-        // Calibrate and save
-        imu.calibrate(200);
-        imu.tare();
-
-        float bx, by, bz, tp, tr, ty;
-        imu.getGyroOffsets(bx, by, bz);
-        imu.getTare(tp, tr, ty);
-
-        prefs.putFloat("bx", bx);
-        prefs.putFloat("by", by);
-        prefs.putFloat("bz", bz);
-        prefs.putFloat("tp", tp);
-        prefs.putFloat("tr", tr);
-        prefs.putFloat("ty", ty);
-        prefs.putBool("calib_valid", true);
-        Serial.println("Saved calibration to NVS.");
-    }
-}
-
-void loop() {
-    Motion m = imu.read();
-    delay(20);
-}
-```
+On ESP32, `BMI160xBus` automatically wraps every I2C transaction in a FreeRTOS recursive mutex (`BMI160x_Platform.h`). You can safely read `readMotion()` in a high-priority control task while polling `readTemperature()` from a lower-priority telemetry task—if the bus is contended longer than the lock timeout, the call fails cleanly with `Error::MUTEX_TIMEOUT` instead of corrupting the I2C bus.
