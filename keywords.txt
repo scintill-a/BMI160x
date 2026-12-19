@@ -1,0 +1,126 @@
+#######################################
+# Syntax Coloring Map For BMI160x
+#######################################
+
+#######################################
+# Datatypes (KEYWORD1)
+#######################################
+
+BMI160x	KEYWORD1
+BMI160xDriver	KEYWORD1
+BMI160xFusion	KEYWORD1
+BMI160xBus	KEYWORD1
+RawData	KEYWORD1
+SensorData	KEYWORD1
+Orientation	KEYWORD1
+Motion	KEYWORD1
+AccelRange	KEYWORD1
+GyroRange	KEYWORD1
+OutputDataRate	KEYWORD1
+FilterBandwidth	KEYWORD1
+FusionMode	KEYWORD1
+AngleUnit	KEYWORD1
+Axis	KEYWORD1
+BusType	KEYWORD1
+Error	KEYWORD1
+
+#######################################
+# Methods and Functions (KEYWORD2)
+#######################################
+
+begin	KEYWORD2
+beginSPI	KEYWORD2
+readRaw	KEYWORD2
+readSensor	KEYWORD2
+readSensorDeg	KEYWORD2
+readMotion	KEYWORD2
+readTemperature	KEYWORD2
+getLastSensor	KEYWORD2
+getLastMotion	KEYWORD2
+getAccelX	KEYWORD2
+getAccelY	KEYWORD2
+getAccelZ	KEYWORD2
+getGyroX	KEYWORD2
+getGyroY	KEYWORD2
+getGyroZ	KEYWORD2
+getPitch	KEYWORD2
+getRoll	KEYWORD2
+getYaw	KEYWORD2
+setAccelRange	KEYWORD2
+setGyroRange	KEYWORD2
+setDataRate	KEYWORD2
+setDLPF	KEYWORD2
+setAngleUnit	KEYWORD2
+getAngleUnit	KEYWORD2
+setFusionMode	KEYWORD2
+getFusionMode	KEYWORD2
+setComplementaryAlpha	KEYWORD2
+setMadgwickBeta	KEYWORD2
+setDynamicAccelRejection	KEYWORD2
+setZUPT	KEYWORD2
+resetOrientation	KEYWORD2
+setAxisRemap	KEYWORD2
+invertPitch	KEYWORD2
+invertRoll	KEYWORD2
+invertYaw	KEYWORD2
+tare	KEYWORD2
+setTare	KEYWORD2
+getTare	KEYWORD2
+getRawOrientation	KEYWORD2
+resetTare	KEYWORD2
+calibrate	KEYWORD2
+calibrateGyro	KEYWORD2
+setGyroOffsets	KEYWORD2
+getGyroOffsets	KEYWORD2
+getLastError	KEYWORD2
+getErrorString	KEYWORD2
+isConnected	KEYWORD2
+softReset	KEYWORD2
+getAddress	KEYWORD2
+getBusType	KEYWORD2
+getCSPin	KEYWORD2
+getDataRate	KEYWORD2
+writeRegister	KEYWORD2
+readRegister	KEYWORD2
+readBurst	KEYWORD2
+recoverBus	KEYWORD2
+wakeSPI	KEYWORD2
+alignToGravity	KEYWORD2
+update	KEYWORD2
+updateWithTimestamp	KEYWORD2
+
+#######################################
+# Constants (LITERAL1)
+#######################################
+
+COMPLEMENTARY	LITERAL1
+MADGWICK	LITERAL1
+DEGREES	LITERAL1
+RADIANS	LITERAL1
+OSR4	LITERAL1
+OSR2	LITERAL1
+NORMAL	LITERAL1
+POS_X	LITERAL1
+NEG_X	LITERAL1
+POS_Y	LITERAL1
+NEG_Y	LITERAL1
+POS_Z	LITERAL1
+NEG_Z	LITERAL1
+G_2	LITERAL1
+G_4	LITERAL1
+G_8	LITERAL1
+G_16	LITERAL1
+DPS_125	LITERAL1
+DPS_250	LITERAL1
+DPS_500	LITERAL1
+DPS_1000	LITERAL1
+DPS_2000	LITERAL1
+HZ_25	LITERAL1
+HZ_50	LITERAL1
+HZ_100	LITERAL1
+HZ_200	LITERAL1
+HZ_400	LITERAL1
+HZ_800	LITERAL1
+HZ_1600	LITERAL1
+I2C	LITERAL1
+SPI	LITERAL1

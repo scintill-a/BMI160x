@@ -1,31 +1,46 @@
 {
-  "name": "BMI160_ESPx",
-  "version": "1.0.0",
-  "description": "An ESP32 library for the Bosch BMI160 6-axis IMU with sensor fusion and I2C bus recovery.",
+  "name": "BMI160x",
+  "version": "2.0.0",
+  "description": "A modern, cross-MCU Arduino & PlatformIO library for the Bosch BMI160 6-axis IMU over I2C and 4-wire SPI with layered raw/sensor/motion APIs, Complementary & Madgwick AHRS fusion, and I2C bus recovery.",
   "keywords": [
     "imu",
     "bmi160",
+    "bmi160x",
+    "arduino",
     "esp32",
-    "freertos",
     "accelerometer",
     "gyroscope",
-    "i2c"
+    "sensor-fusion",
+    "madgwick",
+    "complementary-filter",
+    "i2c",
+    "spi"
   ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scintill-a/BMI160x.git"
+  },
   "authors": [
     {
-      "name": "scintill-a"
+      "name": "scintill-a",
+      "maintainer": true
     }
   ],
   "license": "MIT",
   "frameworks": "arduino",
-  "platforms": "espressif32",
+  "platforms": "*",
+  "headers": "BMI160x.h",
   "export": {
     "include": [
       "src/*",
+      "docs/*",
+      "examples/*",
+      "keywords.txt",
       "library.json",
       "library.properties",
-      "README.md",
-      "examples/*"
+      "CHANGELOG.md",
+      "LICENSE",
+      "README.md"
     ]
   }
 }
