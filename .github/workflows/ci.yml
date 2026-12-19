@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  native-tests:
+    name: Native Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run native unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Isrc src/BMI160x_Fusion.cpp test/test_native.cpp -o test_native -lm
+          ./test_native
+
+  build-examples:
+    name: Build Examples (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [ uno, esp32dev ]
+        example:
+          - examples/01_RawReadings
+          - examples/02_AccelGyro
+          - examples/03_Orientation
+          - examples/04_MadgwickAHRS
+          - examples/05_CalibrationAndMount
+          - examples/06_DiagnosticsAndTemp
+          - examples/07_ModularDriverOnly
+          - examples/08_SPI_Basic
+          - examples/09_MultiIMU_SPI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Compile ${{ matrix.example }} for ${{ matrix.board }}
+        run: pio ci --lib=. --board=${{ matrix.board }} ${{ matrix.example }}
